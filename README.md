@@ -1,128 +1,167 @@
-# SPSTF: Adaptive Weighted Sparse Coding with Edge-Aware Transform Filtering for LDCT Denoising
+# SPSTF: adaptive weighted sparse coding with edge-aware transform filtering for low-dose CT denoising
 
-Official Python implementation of the paper:
+Code for the paper *Adaptive weighted sparse coding with edge-aware transform filtering for low-dose CT denoising* (Scientific Reports, under revision).
 
-**"Adaptive weighted sparse coding with edge-aware transform filtering for clinically reliable low-dose computed tomography denoising"**
+SPSTF is a training-free denoiser for low-dose CT (LDCT) slices. It needs no paired training data, no network weights and no GPU, and it never uses the normal-dose image. The method has three stages:
 
----
+1. **Blind noise estimation.** The noise level is the most frequent 7 × 7 local standard deviation in soft tissue, a global noise index after Christianson et al., AJR 2015.
+2. **Weighted sparse coding.** Similar patches are grouped and each group gets its own SVD basis. The singular values are shrunk, the codes are soft-thresholded with adaptive weights, and the estimate is refined by iterative regularization.
+3. **Edge-aware filtering.** A domain-transform recursive filter is applied once at the end.
 
-## Overview
+This repository reproduces **every number, table and figure in the revised manuscript**: the data split, SPSTF, all comparison methods, the metrics, the statistical tests, the ablation, the runtime benchmark and the figures. The result files the manuscript was written from are included in `results/`.
 
-SPSTF is a fully unsupervised LDCT image denoising framework that requires:
-- No paired training data
-- No pre-trained network weights
-- No GPU acceleration
-
-The method constructs a data-driven dictionary from grouped similar patches using SVD and incorporates three adaptive weight matrices into the sparse coding formulation, solved via closed-form weighted SVD shrinkage. An edge-aware recursive transform filter is applied as a post-processing step to recover fine anatomical boundaries.
+The code of the first submission is kept under the git tag `r1-original`.
 
 ---
 
-## Requirements
+## Quick use
+
+```python
+import numpy as np
+from spstf_improved import denoise_improved
+
+# ldct: one slice, HU clipped to [-1024, 3072] and mapped linearly to [0, 1]
+out = denoise_improved(ldct)                 # parallel, all CPU cores
+out = denoise_improved(ldct, n_threads=1)    # serial reference code (identical output)
+```
+
+## Installation
 
 ```bash
 pip install -r requirements.txt
 ```
 
-Python 3.10 or later recommended.
+SPSTF itself needs only NumPy, SciPy and PyWavelets. The other packages are for data preparation, the comparison methods, evaluation and figures. PyTorch is needed only for RED-CNN, CNCL, CTformer and F2N.
 
----
+Tested with Python 3.13, PyTorch 2.6 (CUDA 12.4), Windows 11, an Intel Core i7-13650HX CPU (14 cores, 20 threads, 24 GB RAM) and an NVIDIA GeForce RTX 4060 Laptop GPU (8 GB).
 
-## Dataset
+## Data
 
-Experiments use real quarter-dose CT image pairs from the **AAPM Mayo 2016 Low-Dose CT Grand Challenge**:
+The CT data cannot be redistributed and must be downloaded from the original sources.
 
-https://www.aapm.org/grandchallenge/lowdosect/
+| Dataset | Use | Source |
+|---|---|---|
+| Mayo-2016: 2016 AAPM Low Dose CT Grand Challenge, 10 patients, quarter dose, 3 mm, B30 | training (5), validation (1), test (4) | AAPM / TCIA |
+| Mayo-2020: LDCT-and-Projection-data, C002, C016, C021 (chest, 10% dose, B50f, 1.5 mm) and L014, L019, L075 (abdomen, 25% dose, B30f, 5 mm) | external test only | TCIA, doi:10.7937/9npb-2637 (`download_mayo2020.py` downloads it from the NCI Imaging Data Commons, no login) |
 
-Four patients are used for evaluation:
-- L143 (Chest)
-- L067 (Abdomen)
-- L291 (Abdomen)
-- L333 (Abdomen)
+**Patient split (fixed, by patient):**
+- Train: L096, L109, L192, L286, L310
+- Validation: L506 (checkpoint selection of the supervised networks only)
+- Test: L067, L143, L291, L333
 
----
+No test patient and no Mayo-2020 image is used to train, tune or select any method.
 
-## Usage
+## Reproducing the paper
 
-### Step 1: Prepare patient data from DICOM files
+Run all commands from the repository folder. Each step writes to `data/`, `outputs/`, `results/` or `figures/`.
 
-```bash
-python prepare_patients.py
-```
-
-This loads DICOM files from `data/old_dataset/` and saves normalised npy arrays to `data/patients/`.
-
-### Step 2: Run SPSTF evaluation
+### 1. Prepare the data
 
 ```bash
-python run_spstf_patients.py --n_slices 20
+python prepare_split.py --root "<folder with quarter_3mm/ and full_3mm/>"
+python download_mayo2020.py --n_per_type 3 --out D:\Mayo2020
+python prepare_mayo2020.py --src D:\Mayo2020
 ```
 
-Outputs PSNR, SSIM, and RMSE per patient. Results saved to `results/spstf_results.csv`.
+`prepare_split.py` pairs slices by position and checks with pixel hashes that no test slice appears in the training or validation data. `prepare_mayo2020.py` also writes `data/mayo2020/acquisition.csv` (scanner, kernel, slice thickness, kVp, mAs).
 
-For a quick test on 3 slices:
+### 2. SPSTF, BM3D and NLM (CPU)
+
+Three test sets are used: the first 20 slices of each Mayo-2016 test patient, 20 slices spread evenly through each Mayo-2016 test scan, and 20 spread slices of each Mayo-2020 patient. The slice indices are saved once in `outputs/<dataset>/slices.json` and reused by every method.
 
 ```bash
-python run_spstf_patients.py --n_slices 3
+python run_methods.py --methods spstf bm3d nlm
+python run_methods.py --methods spstf bm3d nlm --dataset mayo2016_spread --spread
+python run_methods.py --methods spstf bm3d nlm --dataset mayo2020 --data_dir data/mayo2020 --patients C002 C016 C021 L014 L019 L075 --spread
 ```
 
-### Step 3: Generate convergence plot (Fig. 2)
+### 3. Comparison methods that use PyTorch
+
+The network code of the comparison methods is **not included**. Download it from the authors' repositories and point the scripts to it, either with `--repo` or by editing the path constant at the top of each script:
+
+| Method | Script | Path constant | Official code |
+|---|---|---|---|
+| RED-CNN | `redcnn_split.py` | `networks.py` of RED-CNN | RED-CNN PyTorch implementation (`networks.py`, class `RED_CNN`) |
+| CNCL | `cncl_split.py` | `--repo` / `DEFAULT_REPO` | https://github.com/gengmufeng/CNCL-denoising |
+| CTformer | `ctformer_split.py` | `METHODS_PATH` | official CTformer code |
+| F2N | `run_f2n.py` | `--f2n_dir` / `DEFAULT_F2N_DIR` | official Filter2Noise code (`filter2noise.py`) |
+
+The three supervised networks are trained on the five training patients, with the checkpoint chosen on L506. The test sets are then denoised once:
 
 ```bash
-python generate_convergence_plot.py
+python redcnn_split.py train
+python cncl_split.py train
+python ctformer_split.py train
+# export each trained model to each test set, for example:
+python redcnn_split.py export
+python redcnn_split.py export --dataset mayo2016_spread
+python redcnn_split.py export --dataset mayo2020 --data_dir data/mayo2020
 ```
 
-Saves to `results/figures/convergence_plot.png`.
-
-### Step 4: Generate visual comparison figures (Figs. 3-6)
+F2N is zero-shot: it is fitted to each test slice separately. Its edge-loss weight was chosen on the training patients only, from 15 values between 0 and 500. λ = 200 gave the highest mean full-range PSNR (`summarize_calibration.py calib_f2n_0 ... calib_f2n_500`).
 
 ```bash
-python generate_figures.py
+python run_f2n.py --lam 200
+python run_f2n.py --lam 200 --dataset mayo2016_spread --spread
+python run_f2n.py --lam 200 --dataset mayo2020 --data_dir data/mayo2020 --patients C002 C016 C021 L014 L019 L075 --spread
 ```
 
-Generates LDCT / SPSTF / NDCT comparison figures for all 4 patients.
-Saves to `results/figures/`.
+### 4. Metrics and statistical tests
 
----
-
-## Core Method
-
-The main denoising function is in `spstf_improved.py`:
-
-```python
-from spstf_improved import denoise_improved
-import numpy as np
-
-# ldct and ndct are normalised float64 arrays in [0, 1]
-denoised = denoise_improved(ldct, ndct, sigma_s=0.1, sigma_r=4.0)
+```bash
+python evaluate.py
+python evaluate.py --dataset mayo2016_spread
+python evaluate.py --dataset mayo2020 --data_dir data/mayo2020
 ```
 
-Blind noise estimation is used automatically when ndct is not available:
+Every number is computed from the saved outputs. `evaluate.py` writes the following for each dataset in `results/<dataset>/`:
+- `per_slice.csv`: all metrics, one row per method, patient and slice.
+- `table.csv`, `table_full.md`, `table_window.md`: the mean ± std tables in the manuscript.
+- `ttest.csv`: paired t-test and Wilcoxon test of SPSTF against each method, with Holm-adjusted p-values.
 
-```python
-denoised = denoise_improved(ldct, sigma_s=0.1, sigma_r=4.0)
+Metrics are computed in two ways:
+- **Full range:** PSNR and SSIM on [0, 1] images (HU [−1024, 3072], data range 1), and RMSE in HU.
+- **Soft-tissue window:** the same metrics after clipping to [−160, 240] HU.
+
+### 5. Ablation, convergence, runtime
+
+```bash
+python ablation.py && python evaluate.py --dataset ablation16 --all
+python convergence_fig.py                    # training patient L096, 10 slices, T = 1..6
+python benchmark.py                          # each method alone, idle machine, one warm-up run
 ```
 
----
+### 6. Figures
 
-## Parameters
+```bash
+python make_figures.py                       # all figures, from saved outputs and results only
+```
 
-All parameters are automatically configured from the estimated noise level nSig.
-No manual tuning is required. See Table 1 in the paper for the full parameter schedule.
+## Design scripts (training patients only)
 
----
+The settings of SPSTF were selected on the training patients before any test image was processed. These scripts record that process:
 
-## Results
+| Script | Purpose |
+|---|---|
+| `sweep_spstf.py` | one-at-a-time sensitivity sweep of the earlier defaults |
+| `tf_sweep.py` | number of outer iterations and transform-filter scales (σs = 1 px, σr = 2σ) |
+| `summarize_calibration.py` | summary of calibration runs (also used for the F2N λ) |
 
-Evaluated on real quarter-dose CT pairs from the AAPM Mayo 2016 dataset:
+They use two evenly spaced slices from each training patient.
 
-| Patient | Region  | PSNR (dB)       | SSIM            | RMSE            |
-|---------|---------|-----------------|-----------------|-----------------|
-| L143    | Chest   | 47.82 +/- 0.23  | 0.9865 +/- 0.001| 1.04 +/- 0.03   |
-| L067    | Abdomen | 48.01 +/- 0.26  | 0.9886 +/- 0.001| 1.01 +/- 0.03   |
-| L291    | Abdomen | 42.99 +/- 0.21  | 0.9733 +/- 0.001| 1.81 +/- 0.04   |
-| L333    | Abdomen | 48.16 +/- 0.30  | 0.9888 +/- 0.001| 1.00 +/- 0.03   |
+## Files
 
----
+| File | Content |
+|---|---|
+| `spstf_improved.py` | SPSTF (final version): noise estimate, WSC reference implementation, transform filter, Table 1 parameters |
+| `spstf_parallel.py` | batched, multi-threaded WSC with output identical to the reference code |
+| `noise_estimators.py` | global noise index (used), wavelet MAD (ablation only), reference noise (validation only) |
+| `run_methods.py` | SPSTF, BM3D, NLM on the test slices |
+| `redcnn_split.py`, `cncl_split.py`, `ctformer_split.py`, `run_f2n.py` | comparison methods |
+| `evaluate.py` | all metrics and statistical tests |
+| `ablation.py`, `convergence_fig.py`, `benchmark.py` | ablation, outer-iteration behaviour, runtime |
+| `make_figures.py` | all figures |
+| `results/` | result files used in the manuscript |
 
 ## Citation
 
@@ -131,7 +170,7 @@ If you use this code, please cite:
 ```bibtex
 @article{lepcha2026spstf,
   title={Adaptive weighted sparse coding with edge-aware transform filtering
-         for clinically reliable low-dose computed tomography denoising},
+         for low-dose CT denoising},
   author={Lepcha, Dawa Chyophel and Goyal, Bhawna and Dogra, Ayush and
           Patel, Vikram V. and Ali, Aaliya and Abdul, Shabbir Syed and
           Garg, Piyush and Kumar, Sachin and U, Siddaraj},
@@ -140,8 +179,6 @@ If you use this code, please cite:
 }
 ```
 
----
-
 ## License
 
-This project is licensed under the MIT License.
+MIT, see `LICENSE`. The comparison methods keep the licenses of their original repositories.

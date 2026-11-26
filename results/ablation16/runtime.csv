@@ -1,0 +1,6 @@
+method,hardware,mean_s_per_slice,std_s,n_slices
+spstf,CPU,40.271,2.157,80
+mad_noise,CPU,27.433,0.221,80
+no_tf,CPU,27.414,0.194,80
+no_w2,CPU,37.735,0.898,80
+no_w3,CPU,30.717,4.899,80

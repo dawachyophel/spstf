@@ -1,0 +1,10 @@
+{
+  "cpu": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+  "logical_cpus": 20,
+  "os": "Windows-11-10.0.26200-SP0",
+  "python": "3.13.5",
+  "ram_gb": 25.5,
+  "physical_cores": 14,
+  "torch": "2.6.0+cu124",
+  "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU"
+}

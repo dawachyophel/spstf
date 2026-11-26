@@ -1,7 +1,15 @@
+# SPSTF itself
 numpy>=1.24
 scipy>=1.11
+PyWavelets>=1.4
+# data, baselines, evaluation, figures
 scikit-image>=0.21
 pydicom>=2.4
-PyWavelets>=1.4
 tqdm>=4.65
 matplotlib>=3.7
+bm3d>=4.0
+psutil>=5.9
+idc-index>=0.8
+pandas>=2.0
+# RED-CNN, CNCL, CTformer, F2N only (install the CUDA build from pytorch.org)
+torch>=2.2

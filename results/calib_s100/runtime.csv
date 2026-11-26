@@ -1,0 +1,4 @@
+method,hardware,mean_s_per_slice,std_s,n_slices
+bm3d,CPU,11.007,2.507,10
+nlm,CPU,0.719,0.240,10
+spstf,CPU,232.195,2.644,10

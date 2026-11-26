@@ -1,0 +1,2 @@
+method,hardware,mean_s_per_slice,std_s,n_slices
+spstf,CPU,75.199,0.993,10

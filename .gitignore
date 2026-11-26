@@ -1,0 +1,14 @@
+# data and large outputs are not redistributed
+data/
+outputs/
+checkpoints/
+*.npy
+*.npz
+*.pt
+*.pth
+*.dcm
+*.IMA
+__pycache__/
+*.pyc
+.vscode/
+.ipynb_checkpoints/

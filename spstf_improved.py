@@ -1,54 +1,53 @@
 """
-spstf_improved.py — v4 FINAL
------------------------------
-Improved SPSTF using the original paper's SVD shrinkage formula,
-with three targeted fixes for real CT data:
+spstf_improved.py  (v5, final)
+------------------------------
+SPSTF: adaptive weighted sparse coding with edge-aware transform filtering for
+low-dose CT denoising. Training-free; the full-dose image is never used.
 
-  Fix 1: Correct nSig estimation (diff-based when ref available)
-  Fix 2: Adaptive delta = f(nSig) — restores iterative refinement
-  Fix 3: Noise-adaptive TF sigma schedule
+Pipeline for one LDCT slice (normalised HU [-1024, 3072] -> [0, 1]):
+  1. Blind noise estimate: global noise index (GNI), mode of the 7x7 local
+     standard deviation in soft tissue (noise_estimators.gni_sigma).
+     nSig = 255 * sigma, clipped to [0.5, 79].
+  2. Weighted sparse coding (WSC): non-local patch groups, per-group SVD,
+     singular-value shrinkage s~ = sqrt(max(s^2 - M sigma^2, 0)), weighted
+     soft-thresholding of the codes, iterative regularisation with adaptive
+     delta. Parameters from get_params(nSig) (Table 1 of the paper).
+  3. Edge-aware transform filter: domain-transform recursive filter
+     (Gastal & Oliveira 2011) with sigma_s = 1 pixel and noise-adaptive
+     sigma_r = 2 * sigma.
 
-The original singular value shrinkage:
-  s_shrunk = sqrt(max(s^2 - nlsp*sigma^2, 0))
-is theoretically correct and empirically validated.
-Previous attempts with SURE/Wiener failed because those thresholds
-are calibrated for natural images, not CT patch groups.
+Settings selected on the training patients only (L096, L109, L192, L286, L310).
+wsc() is the reference implementation; spstf_parallel.wsc_parallel() gives
+bit-identical output using batched SVD and multiple CPU threads.
+
+Usage:
+  from spstf_improved import denoise_improved
+  out = denoise_improved(ldct_slice)                 # all CPU cores
+  out = denoise_improved(ldct_slice, n_threads=1)    # reference serial code
 """
 
 import numpy as np
-import pywt
+
+from noise_estimators import gni_sigma
+
+TF_SIGMA_S_PX = 1.0     # spatial scale of the transform filter (pixels)
+TF_SIGMA_R_C = 2.0      # range scale = TF_SIGMA_R_C * noise sigma
 
 
-# ── Fix 1: Noise estimation ───────────────────────────────────────────────
+# ── Noise level and iterative-regularisation step ─────────────────────────
 
-def estimate_noise_wavelet(img: np.ndarray) -> float:
-    """Wavelet-MAD blind noise estimator (Donoho & Johnstone 1994)."""
-    _, (_, _, HH) = pywt.dwt2(img, 'haar')
-    sigma = np.median(np.abs(HH)) / 0.6745
-    return float(np.clip(sigma * 255, 0.1, 79.0))
+def estimate_nsig(ldct: np.ndarray) -> float:
+    """Blind noise level on the 0-255 scale (GNI, 7x7 window)."""
+    return float(np.clip(gni_sigma(ldct, win=7) * 255, 0.5, 79.0))
 
-
-def estimate_noise(ldct, ndct=None):
-    """Diff-based when reference available, wavelet-blind otherwise."""
-    if ndct is not None:
-        nSig_ref = float(np.std(ldct - ndct) * 255)
-        if nSig_ref >= 0.5:
-            return float(np.clip(nSig_ref, 0.5, 79.0))
-    return estimate_noise_wavelet(ldct)
-
-
-# ── Fix 2: Adaptive delta ────────────────────────────────────────────────
 
 def adaptive_delta(nSig: float) -> float:
-    """
-    Lagged diffusivity coefficient adapted to noise level.
-    Very low noise (nSig~1): delta=0.008, high noise (nSig~30): delta=0.055
-    """
+    """Iterative-regularisation step adapted to the noise level."""
     d = 0.04 * np.sqrt(max(nSig, 0.1) / 30.0)
     return float(np.clip(d, 0.005, 0.08))
 
 
-# ── Patch operations (vectorised) ─────────────────────────────────────────
+# ── Patch operations, block matching and weighted sparse coding ───────────
 
 def soft_threshold(x, thr):
     return np.sign(x) * np.maximum(np.abs(x) - thr, 0.0)
@@ -184,36 +183,32 @@ def wsc(nim: np.ndarray, nSig: float, par: dict) -> np.ndarray:
     return im_out
 
 
-# ── Parameters ────────────────────────────────────────────────────────────
+
+# ── Parameters (Table 1) ──────────────────────────────────────────────────
 
 def get_params(nSig: float) -> dict:
-    par = dict(win=30, lambda1=0, nSig=nSig/255.0, innerIter=2)
+    """Noise-dependent WSC parameters. outerIter for nSig <= 5 was set to 2
+    on the training patients; the other ranges are unchanged."""
+    par = dict(win=30, lambda1=0, nSig=nSig / 255.0, innerIter=2)
     if nSig <= 1.5:
-        par.update(ps=7, outerIter=4, step=3,
-                   nlspini=70, nlspgap=10, lambda2=0.97)
+        par.update(ps=7, outerIter=2, step=3, nlspini=70, nlspgap=10, lambda2=0.97)
     elif nSig <= 5:
-        par.update(ps=7, outerIter=4, step=3,
-                   nlspini=70, nlspgap=10, lambda2=0.95)
+        par.update(ps=7, outerIter=2, step=3, nlspini=70, nlspgap=10, lambda2=0.95)
     elif nSig <= 12:
-        par.update(ps=7, outerIter=3, step=3,
-                   nlspini=70, nlspgap=10, lambda2=0.92)
+        par.update(ps=7, outerIter=3, step=3, nlspini=70, nlspgap=10, lambda2=0.92)
     elif nSig <= 20:
-        par.update(ps=8, outerIter=3, step=3,
-                   nlspini=90, nlspgap=10, lambda2=0.86)
+        par.update(ps=8, outerIter=3, step=3, nlspini=90, nlspgap=10, lambda2=0.86)
     elif nSig <= 30:
-        par.update(ps=8, outerIter=3, step=3,
-                   nlspini=90, nlspgap=10, lambda2=0.80)
+        par.update(ps=8, outerIter=3, step=3, nlspini=90, nlspgap=10, lambda2=0.80)
     elif nSig <= 50:
-        par.update(ps=9, outerIter=3, step=4,
-                   nlspini=120, nlspgap=15, lambda2=0.72)
+        par.update(ps=9, outerIter=3, step=4, nlspini=120, nlspgap=15, lambda2=0.72)
     else:
-        par.update(ps=9, outerIter=3, step=4,
-                   nlspini=140, nlspgap=15, lambda2=0.68)
+        par.update(ps=9, outerIter=3, step=4, nlspini=140, nlspgap=15, lambda2=0.68)
     par['nlsp'] = par['nlspini']
     return par
 
 
-# ── Fix 3: Noise-adaptive transform filter ────────────────────────────────
+# ── Edge-aware transform filter ───────────────────────────────────────────
 
 def _tf_h(F, D, sigma):
     a = np.exp(-np.sqrt(2.0)/sigma); V = a**D; h,w,ch = F.shape
@@ -224,191 +219,40 @@ def _tf_h(F, D, sigma):
     return F
 
 
-def transform_filter(img, sigma_s, sigma_r, nSig, N=3):
-    """Fix 3: sigma_s adapts to noise level."""
-    ss = float(np.clip(sigma_s*(1.0+nSig/50.0), 0.05, 0.4))
-    orig2d = img.ndim == 2
-    I = img.astype(np.float64)
-    if orig2d: I = I[:,:,np.newaxis]
-    h,w,ch = I.shape
-    dIdx = np.zeros((h,w)); dIdy = np.zeros((h,w))
-    for c in range(ch):
-        dIdx[:,1:] += np.abs(np.diff(I[:,:,c],axis=1))
-        dIdy[1:,:] += np.abs(np.diff(I[:,:,c],axis=0))
-    dHdx = 1.0 + (ss/sigma_r)*dIdx
-    dVdy = (1.0 + (ss/sigma_r)*dIdy).T
+
+def transform_filter(img, sigma_s_px, sigma_r, n_iter=3):
+    """Domain-transform recursive filter (Gastal & Oliveira 2011).
+    sigma_s_px: spatial scale in pixels; sigma_r: range scale in intensity units."""
+    I = img.astype(np.float64)[:, :, None]
+    dIdx = np.zeros(img.shape)
+    dIdy = np.zeros(img.shape)
+    dIdx[:, 1:] = np.abs(np.diff(I[:, :, 0], axis=1))
+    dIdy[1:, :] = np.abs(np.diff(I[:, :, 0], axis=0))
+    dHdx = 1.0 + (sigma_s_px / sigma_r) * dIdx
+    dVdy = (1.0 + (sigma_s_px / sigma_r) * dIdy).T
     F = I.copy()
-    for i in range(N):
-        s = ss*np.sqrt(3.0)*(2**(N-i-1))/np.sqrt(4**N-1)
+    for i in range(n_iter):
+        s = sigma_s_px * np.sqrt(3.0) * (2 ** (n_iter - i - 1)) / np.sqrt(4 ** n_iter - 1)
         F = _tf_h(F, dHdx, s)
-        F = F.transpose(1,0,2).copy()
+        F = F.transpose(1, 0, 2).copy()
         F = _tf_h(F, dVdy, s)
-        F = F.transpose(1,0,2).copy()
-    if orig2d: F = F[:,:,0]
-    return np.clip(F, 0, 1).astype(img.dtype)
+        F = F.transpose(1, 0, 2).copy()
+    return np.clip(F[:, :, 0], 0, 1)
 
 
 # ── Main API ──────────────────────────────────────────────────────────────
 
-def denoise_improved(ldct, ndct=None, sigma_s=0.1, sigma_r=4.0):
-    """
-    Improved SPSTF: original paper algorithm + 3 targeted fixes
-    for real CT data (correct nSig, adaptive delta, adaptive TF).
-    """
-    nSig = float(np.clip(estimate_noise(ldct, ndct), 0.5, 79.0))
-    print(f"    nSig={nSig:.2f}  delta={adaptive_delta(nSig):.4f}")
-
-    par    = get_params(nSig)
-    im_wsc = wsc(ldct.copy(), nSig, par)
-    im_tf  = transform_filter(im_wsc, sigma_s, sigma_r, nSig)
-    return np.clip(im_tf, 0, 1).astype(np.float64)
-
-
-# ── Data-driven dictionary extension ─────────────────────────────────────
-# Loaded once and cached globally for efficiency
-
-_GLOBAL_DICT = None
-_GLOBAL_DICT_PATH = None
-
-
-def load_global_dictionary(path: str = 'data/ct_dictionary.npy'):
-    """
-    Load pre-learned CT dictionary.
-    Falls back to None if file not found (uses per-group SVD instead).
-    """
-    global _GLOBAL_DICT, _GLOBAL_DICT_PATH
-    from pathlib import Path
-    p = Path(path)
-    if not p.exists():
-        return None
-    if _GLOBAL_DICT is not None and _GLOBAL_DICT_PATH == str(p):
-        return _GLOBAL_DICT
-    D = np.load(p).astype(np.float64)
-    # Ensure unit-norm columns
-    norms = np.linalg.norm(D, axis=0, keepdims=True)
-    D /= np.maximum(norms, 1e-10)
-    _GLOBAL_DICT = D
-    _GLOBAL_DICT_PATH = str(p)
-    print(f"    [Loaded global CT dictionary: {D.shape} from {p}]")
-    return D
-
-
-def omp_sparse_code(D: np.ndarray, y: np.ndarray,
-                     sparsity: int = 5) -> np.ndarray:
-    """
-    OMP sparse coding: find c such that y ≈ D @ c, ||c||_0 <= sparsity.
-    D: (ps2, n_atoms), y: (ps2,), returns c: (n_atoms,)
-    """
-    r   = y.copy()
-    idx = []
-    for _ in range(sparsity):
-        corrs = np.abs(D.T @ r)
-        k     = int(np.argmax(corrs))
-        if k in idx:
-            break
-        idx.append(k)
-        D_sel = D[:, idx]
-        coef, _, _, _ = np.linalg.lstsq(D_sel, y, rcond=None)
-        r = y - D_sel @ coef
-    c = np.zeros(D.shape[1])
-    if idx:
-        D_sel = D[:, idx]
-        coef, _, _, _ = np.linalg.lstsq(D_sel, y, rcond=None)
-        c[np.array(idx)] = coef
-    return c
-
-
-def wsc_with_learned_dict(nim: np.ndarray, nSig: float,
-                           par: dict, D_global: np.ndarray) -> np.ndarray:
-    """
-    WSC using pre-learned global dictionary instead of per-group SVD.
-
-    For each patch group:
-      1. Use D_global as the dictionary (overcomplete, data-driven)
-      2. Find sparse codes via OMP
-      3. Reconstruct and aggregate
-
-    This captures universal CT patterns learned from training data
-    while remaining fully unsupervised at test time.
-    """
-    h, w = nim.shape
-    par['h'], par['w'], par['ch'] = h, w, 1
-    par = search_neighbor_index_fast(par)
-
-    sigma  = nSig / 255.0
-    delta  = adaptive_delta(nSig)
-    NY     = image2patch_fast(nim, par)
-    im_out = nim.copy()
-    blk    = None
-
-    # Sparsity level: more atoms for lower noise
-    sparsity = max(3, min(10, int(10 - nSig / 10)))
-
-    for ite in range(par['outerIter']):
-        im_out = im_out + delta * (nim - im_out)
-        Y      = image2patch_fast(im_out, par)
-
-        SigmaCol = par['lambda2'] * np.sqrt(
-            np.maximum(sigma**2 - np.mean((NY-Y)**2, axis=0), 0.0))
-        if ite == 0:
-            SigmaCol = sigma * np.ones(par['maxrc'])
-            blk      = block_matching_fast(Y, par)
-
-        Y_hat = np.zeros((par['ps2ch'], par['maxrc']))
-        W_hat = np.zeros((par['ps2ch'], par['maxrc']))
-
-        for i in range(par['lenrc']):
-            index  = blk[:, i]
-            nlY    = Y[:, index]           # (ps2, nlsp)
-            DC     = nlY.mean(axis=1, keepdims=True)
-            nDCnlY = nlY - DC              # (ps2, nlsp)
-
-            # Sparse code each patch in the group using global dict
-            C_mat = np.zeros((D_global.shape[1], len(index)))
-            for j in range(len(index)):
-                C_mat[:, j] = omp_sparse_code(
-                    D_global, nDCnlY[:, j], sparsity)
-
-            # Reconstruct
-            nDCnlYhat = D_global @ C_mat   # (ps2, nlsp)
-            nlYhat    = nDCnlYhat + DC
-
-            W2 = 1.0 / (SigmaCol[index] + 1e-12)
-            Y_hat[:, index] += nlYhat * W2[np.newaxis, :]
-            W_hat[:, index] += W2[np.newaxis, :]
-
-        im_out = pgs2image_fast(Y_hat, W_hat, par)
-
-    return im_out
-
-
-def denoise_with_dict(ldct: np.ndarray,
-                       ndct: np.ndarray = None,
-                       sigma_s: float = 0.1,
-                       sigma_r: float = 4.0,
-                       dict_path: str = 'data/ct_dictionary.npy') -> np.ndarray:
-    """
-    SPSTF with learned global CT dictionary (Option B).
-    Falls back to SVD-based SPSTF if dictionary not found.
-    """
-    nSig = float(np.clip(estimate_noise(ldct, ndct), 0.5, 79.0))
-
-    D_global = load_global_dictionary(dict_path)
-
-    if D_global is not None:
-        # Force patch size to match dictionary dimension
-        dict_ps = int(np.round(np.sqrt(D_global.shape[0])))
-        print(f"    nSig={nSig:.2f}  delta={adaptive_delta(nSig):.4f}"
-              f"  [learned dict {D_global.shape}, ps={dict_ps}]")
-        par        = get_params(nSig)
-        par['ps']  = dict_ps          # match dictionary
-        par['nlsp'] = par['nlspini']
-        im_wsc = wsc_with_learned_dict(ldct.copy(), nSig, par, D_global)
+def denoise_improved(ldct, n_threads=None, return_nsig=False):
+    """Denoise one LDCT slice in [0, 1]. Training-free and blind.
+    n_threads: CPU threads (None = all cores; 1 = serial reference code)."""
+    ldct = np.asarray(ldct, dtype=np.float64)
+    nsig = estimate_nsig(ldct)
+    par = get_params(nsig)
+    if n_threads == 1:
+        im = wsc(ldct.copy(), nsig, par)
     else:
-        print(f"    nSig={nSig:.2f}  delta={adaptive_delta(nSig):.4f}"
-              f"  [SVD fallback]")
-        par    = get_params(nSig)
-        im_wsc = wsc(ldct.copy(), nSig, par)
-
-    im_tf = transform_filter(im_wsc, sigma_s, sigma_r, nSig)
-    return np.clip(im_tf, 0, 1).astype(np.float64)
+        from spstf_parallel import wsc_parallel
+        im = wsc_parallel(ldct.copy(), nsig, par, n_threads=n_threads)
+    im = transform_filter(im, TF_SIGMA_S_PX, TF_SIGMA_R_C * nsig / 255.0)
+    im = np.clip(im, 0, 1)
+    return (im, nsig) if return_nsig else im
