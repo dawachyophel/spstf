@@ -17,7 +17,7 @@ Every manuscript figure, drawn from SAVED outputs and result files only
 Fixed rules (decided before plotting, stated in the captions):
   slice : the middle entry (position 10 of 20) of outputs/<dataset>/slices.json
   window: [-160, 240] HU for display, the same as the windowed metrics
-  ROI   : 128 x 128 pixels, centre given by --roi (default: image centre)
+  ROI   : 128 x 128 pixels, centres of the paper figures are set in main() (--roi overrides)
 
 Usage (from D:\\spstf_python, in VS Code or a terminal):
   python make_figures.py                      # all figures
@@ -638,7 +638,9 @@ def main():
     ap.add_argument('--no_errors', action='store_true', help='omit the error-map rows in fig3/fig4')
     ap.add_argument('--fig1_case', default='mayo2016:L067', help='dataset:patient shown in fig1')
     args = ap.parse_args()
-    args.rois = {k: tuple(int(v) for v in val.split(',')) for k, val in (r.split('=') for r in args.roi)}
+    # ROI centres used for all figures in the paper (row, col); --roi overrides them
+    args.rois = {'L067': (200, 300), 'L291': (235, 255), 'C002': (270, 260), 'L014': (280, 320)}
+    args.rois.update({k: tuple(int(v) for v in val.split(',')) for k, val in (r.split('=') for r in args.roi)})
     for name in args.figs:
         print(name)
         try:
