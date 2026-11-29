@@ -1,6 +1,6 @@
 method,hardware,mean_s_per_slice,std_s,n_slices
 bm3d,CPU,13.672,1.232,120
-nlm,CPU,0.752,0.449,120
+nlm,CPU,0.445,0.021,120
 redcnn,NVIDIA GeForce RTX 4060 Laptop GPU,0.116,0.014,120
 cncl,NVIDIA GeForce RTX 4060 Laptop GPU,0.054,0.003,120
 ctformer,NVIDIA GeForce RTX 4060 Laptop GPU,0.652,0.041,120
