@@ -1,5 +1,7 @@
 # SPSTF: adaptive weighted sparse coding with edge-aware transform filtering for low-dose CT denoising
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24670009.svg)](https://doi.org/10.5281/zenodo.24670009) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Code for the paper *Adaptive weighted sparse coding with edge-aware transform filtering for low-dose CT denoising* (Scientific Reports, under revision).
 
 SPSTF is a training-free denoiser for low-dose CT (LDCT) slices. It needs no paired training data, no network weights and no GPU, and it never uses the normal-dose image. The method has three stages:
@@ -176,6 +178,21 @@ If you use this code, please cite:
           Garg, Piyush and Kumar, Sachin and U, Siddaraj},
   journal={Scientific Reports},
   year={2026}
+}
+```
+
+To cite the code and results specifically (archived on Zenodo; this DOI always resolves to the latest version, v2.0.1 is [10.5281/zenodo.24670012](https://doi.org/10.5281/zenodo.24670012)):
+
+```bibtex
+@software{spstf_code_2026,
+  title     = {SPSTF: code and results for adaptive weighted sparse coding with
+               edge-aware transform filtering for low-dose CT denoising},
+  author    = {Lepcha, Dawa Chyophel and Goyal, Bhawna and Dogra, Ayush and
+               Patel, Vikram V. and Ali, Aaliya and Syed-Abdul, Shabbir and
+               Garg, Piyush and Kumar, Sachin and U, Siddaraj},
+  year      = {2026},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.24670009}
 }
 ```
 

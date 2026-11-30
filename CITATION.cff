@@ -1,0 +1,66 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite the article and, if you used the code itself, this software record."
+title: "SPSTF: code and results for adaptive weighted sparse coding with edge-aware transform filtering for low-dose CT denoising"
+type: software
+version: "2.0.1"
+date-released: "2026-11-30"
+license: MIT
+repository-code: "https://github.com/dawachyophel/spstf"
+doi: "10.5281/zenodo.24670009"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.24670009"
+    description: "Concept DOI (all versions, resolves to the latest)"
+  - type: doi
+    value: "10.5281/zenodo.24670012"
+    description: "Version v2.0.1"
+authors:
+  - family-names: Lepcha
+    given-names: Dawa Chyophel
+    email: chyophel@gmail.com
+  - family-names: Goyal
+    given-names: Bhawna
+  - family-names: Dogra
+    given-names: Ayush
+  - family-names: Patel
+    given-names: Vikram V.
+  - family-names: Ali
+    given-names: Aaliya
+  - family-names: Syed-Abdul
+    given-names: Shabbir
+  - family-names: Garg
+    given-names: Piyush
+  - family-names: Kumar
+    given-names: Sachin
+  - family-names: U
+    given-names: Siddaraj
+keywords:
+  - low-dose CT
+  - denoising
+  - sparse coding
+  - training-free
+  - medical imaging
+preferred-citation:
+  type: article
+  title: "Adaptive weighted sparse coding with edge-aware transform filtering for low-dose CT denoising"
+  journal: "Scientific Reports"
+  year: 2026
+  authors:
+    - family-names: Lepcha
+      given-names: Dawa Chyophel
+    - family-names: Goyal
+      given-names: Bhawna
+    - family-names: Dogra
+      given-names: Ayush
+    - family-names: Patel
+      given-names: Vikram V.
+    - family-names: Ali
+      given-names: Aaliya
+    - family-names: Syed-Abdul
+      given-names: Shabbir
+    - family-names: Garg
+      given-names: Piyush
+    - family-names: Kumar
+      given-names: Sachin
+    - family-names: U
+      given-names: Siddaraj
